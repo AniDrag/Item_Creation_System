@@ -224,6 +224,9 @@ namespace ItemSystem
                 EditorPrefs.SetInt("ItemEditorLayoutVariant", selected);
             }
 
+            if (GUILayout.Button("New Component Script", EditorStyles.toolbarButton, GUILayout.Width(130)))
+                CreateComponentTemplate();
+
             GUILayout.FlexibleSpace();
             if (currentItem != null)
                 GUILayout.Label(currentItem.name, EditorStyles.toolbarTextField);
@@ -506,9 +509,19 @@ namespace ItemSystem
             }
             EnsureSaveFolder();
 
-            string filename = string.IsNullOrEmpty(currentItem.itemID) ? currentItem.displayName.Replace(" ", "_") : currentItem.itemID;
-            filename = filename.Replace(" ", "_").Replace("/", "_");
-            string assetPath = $"{savePath}/{filename}.asset";
+            string folderName = string.IsNullOrEmpty(currentItem.itemID) ? currentItem.displayName.Replace(" ", "_") : currentItem.itemID;
+            folderName = folderName.Replace(" ", "_").Replace("/", "_");
+            string itemFolder = $"{savePath}/{folderName}";
+
+            if (!AssetDatabase.IsValidFolder(itemFolder))
+            {
+                // Ensure parent Items folder exists
+                if (!AssetDatabase.IsValidFolder(savePath))
+                    AssetDatabase.CreateFolder("Assets", "Items");
+                AssetDatabase.CreateFolder(savePath, folderName);
+            }
+
+            string assetPath = $"{itemFolder}/{folderName}.asset";
 
             var existing = AssetDatabase.LoadAssetAtPath<ItemDefinition>(assetPath);
             if (existing != null && existing != currentItem)
@@ -540,18 +553,36 @@ namespace ItemSystem
 
         private void AddComponentOfType(Type componentType)
         {
+            if (currentItem == null)
+            {
+                EditorUtility.DisplayDialog("Error", "Create or load an item first.", "OK");
+                return;
+            }
+
+            // Ensure item is saved so we have a folder
+            string itemFolder = GetItemFolderPath();
+            if (string.IsNullOrEmpty(itemFolder))
+            {
+                if (EditorUtility.DisplayDialog("Save First",
+                    "You need to save the item before adding components.\nSave now?", "Save", "Cancel"))
+                {
+                    SaveCurrentItem();
+                    itemFolder = GetItemFolderPath();
+                }
+                if (string.IsNullOrEmpty(itemFolder)) return;
+            }
+
             var newComponent = CreateInstance(componentType) as ItemComponent;
             string componentName = $"{componentType.Name}_{Guid.NewGuid().ToString().Substring(0, 8)}";
             newComponent.name = componentName;
-            string componentsPath = $"{savePath}/Components";
-            if (!AssetDatabase.IsValidFolder(componentsPath))
-                AssetDatabase.CreateFolder(savePath, "Components");
-            string assetPath = $"{componentsPath}/{componentName}.asset";
+
+            string assetPath = $"{itemFolder}/{componentName}.asset";
             AssetDatabase.CreateAsset(newComponent, assetPath);
             AssetDatabase.SaveAssets();
+
             currentItem.components.Add(newComponent);
             EditorUtility.SetDirty(currentItem);
-            Debug.Log($"Added component {componentName}");
+            Debug.Log($"Added component {componentName} to {itemFolder}");
         }
 
         private string GenerateID(string baseName)
@@ -576,5 +607,61 @@ namespace ItemSystem
             }
             return types;
         }
+
+        private string GetItemFolderPath()
+        {
+            if (currentItem == null) return null;
+
+            string assetPath = AssetDatabase.GetAssetPath(currentItem);
+            if (!string.IsNullOrEmpty(assetPath))
+            {
+                return System.IO.Path.GetDirectoryName(assetPath);
+            }
+
+            return null;
+        }
+
+        private void CreateComponentTemplate()
+        {
+            string templatePath = EditorUtility.SaveFilePanel("Save Component Script", "Assets", "NewComponent", "cs");
+            if (string.IsNullOrEmpty(templatePath)) return;
+
+            if (!templatePath.StartsWith(Application.dataPath))
+            {
+                EditorUtility.DisplayDialog("Error", "Script must be inside Assets folder.", "OK");
+                return;
+            }
+
+            string relativePath = "Assets" + templatePath.Substring(Application.dataPath.Length);
+            string className = System.IO.Path.GetFileNameWithoutExtension(relativePath);
+
+            string template =
+                $@"using UnityEngine;
+
+                [CreateAssetMenu(fileName = ""{className}_"", menuName = ""Item System/Components/{className}"")]
+                public class {className} : ItemComponent
+                {{
+                    [Header(""Component Settings"")]
+                    // Add your fields here
+                    public int exampleValue = 0;
+                    
+                    public override bool Validate(out string error)
+                    {{
+                        if (exampleValue < 0)
+                        {{
+                            error = ""exampleValue cannot be negative"";
+                            return false;
+                        }}
+                        error = null;
+                        return true;
+                    }}
+                }}";
+
+            System.IO.File.WriteAllText(templatePath, template);
+            AssetDatabase.Refresh();
+            Debug.Log($"Created component template at {relativePath}");
+        }
     }
+
+
 }
